@@ -44,6 +44,7 @@
         <CommandBinding Command="New" Executed="NewMenuItem_Click" CanExecute="CanExecuteNewCommand" />
         <CommandBinding Command="Open" Executed="OpenMenuItem_Click" CanExecute="CanExecuteNewCommand" />
         <CommandBinding Command="Print" Executed="OpenFeedItem_Click" CanExecute="CanExecuteNewCommand" />
+        <CommandBinding Command="Refresh" Executed="ReloadMenuItem_Click" CanExecute="CanExecuteReloadCommand" />
         <CommandBinding Command="Close" Executed="CloseMenuItem_Click" CanExecute="CanExecuteCloseCommand" />
         <CommandBinding Command="GoToPage" Executed="OpenExternalLink" />
         <CommandBinding Command="Help" Executed="HelpCommandExecuted" />
@@ -58,6 +59,7 @@
         <KeyBinding Modifiers="Control" Key="Q" Command="{Binding ViewPackageAnalysisCommand, FallbackValue={StaticResource DisabledCommand}}" />
         <KeyBinding Key="Escape" Command="{Binding CancelEditCommand}" />
         <KeyBinding Key="F2" Command="{Binding RenameContentCommand}" />
+        <KeyBinding Key="F5" Command="Refresh" />
         <KeyBinding Key="Delete" Command="{Binding DeleteContentCommand}" />
         <KeyBinding Key="Enter" Command="{Binding ViewContentCommand}" />
         <KeyBinding Modifiers="Shift" Key="Enter" Command="{Binding OpenContentFileCommand}" />
@@ -70,6 +72,11 @@
                 <MenuItem Command="New" Header="_New" Icon="{StaticResource NewItemIcon}" />
                 <self:GrayscaleMenuItem Command="Open" Header="_Open..." Icon="{StaticResource OpenFolderIcon}" />
                 <MenuItem Header="Open from F_eed..." Command="Print" InputGestureText="Ctrl+G" />
+                <self:GrayscaleMenuItem Header="_Reload" Command="Refresh" InputGestureText="F5">
+                    <self:GrayscaleMenuItem.Icon>
+                        <self:GrayscaleContentPresenter Content="{StaticResource RefreshIcon}" />
+                    </self:GrayscaleMenuItem.Icon>
+                </self:GrayscaleMenuItem>
                 <Separator />
                 <MenuItem Command="Close" Header="_Close" />
                 <Separator />

@@ -99,6 +99,7 @@ namespace PackageExplorer
         public IPackageEditorService EditorService { get; set; }
 
         private string? _tempFile;
+        private bool _isReloading;
 
         private bool HasUnsavedChanges
         {
@@ -115,6 +116,15 @@ namespace PackageExplorer
             {
                 var viewModel = (PackageViewModel)DataContext;
                 return (viewModel != null && viewModel.IsInEditFileMode);
+            }
+        }
+
+        private bool IsInEditMetadataMode
+        {
+            get
+            {
+                var viewModel = (PackageViewModel)DataContext;
+                return (viewModel != null && viewModel.IsInEditMetadataMode);
             }
         }
 
@@ -246,6 +256,7 @@ namespace PackageExplorer
                     }
 
                     DataContext = packageViewModel;
+                    CommandManager.InvalidateRequerySuggested();
                 }
                 catch (Exception e)
                 {
@@ -275,6 +286,12 @@ namespace PackageExplorer
                 {
                     Content = RootLayout;
                 }
+                CommandManager.InvalidateRequerySuggested();
+            }
+            else if (e.PropertyName == nameof(PackageViewModel.IsInEditMetadataMode) ||
+                     e.PropertyName == nameof(PackageViewModel.PackageSource))
+            {
+                CommandManager.InvalidateRequerySuggested();
             }
         }
 
@@ -543,6 +560,75 @@ namespace PackageExplorer
         {
             e.CanExecute = DataContext != null;
             e.Handled = true;
+        }
+
+        private static bool IsLocalPackageSource(string? packageSource)
+        {
+            return !string.IsNullOrEmpty(packageSource)
+                && Path.IsPathRooted(packageSource)
+                && Uri.TryCreate(packageSource, UriKind.Absolute, out var uri)
+                && uri.IsFile
+                && FileUtility.IsSupportedFile(packageSource);
+        }
+
+        private void CanExecuteReloadCommand(object sender, CanExecuteRoutedEventArgs e)
+        {
+            e.CanExecute = !_isReloading
+                && !IsInEditFileMode
+                && !IsInEditMetadataMode
+                && DataContext is PackageViewModel viewModel
+                && IsLocalPackageSource(viewModel.PackageSource);
+            e.Handled = true;
+        }
+
+        private async void ReloadMenuItem_Click(object sender, ExecutedRoutedEventArgs e)
+        {
+            if (_isReloading || DataContext is not PackageViewModel viewModel)
+            {
+                return;
+            }
+
+            var packagePath = viewModel.PackageSource;
+            if (!IsLocalPackageSource(packagePath))
+            {
+                return;
+            }
+
+            if (!File.Exists(packagePath))
+            {
+                UIServices.Show("File not found at " + packagePath, MessageLevel.Error);
+                return;
+            }
+
+            var canceled = AskToSaveCurrentFile();
+            if (canceled)
+            {
+                return;
+            }
+
+            packagePath = viewModel.PackageSource;
+            if (!IsLocalPackageSource(packagePath))
+            {
+                return;
+            }
+
+            DiagnosticsClient.TrackEvent("MainWindow_ReloadMenuItemClick");
+
+            _isReloading = true;
+            CommandManager.InvalidateRequerySuggested();
+            try
+            {
+                await OpenLocalPackage(packagePath);
+            }
+            catch (IOException ex)
+            {
+                UIServices.Show(ex.Message, MessageLevel.Error);
+            }
+            finally
+            {
+                _isReloading = false;
+                CommandManager.InvalidateRequerySuggested();
+            }
         }
 
         private async void RecentFileMenuItem_Click(object sender, RoutedEventArgs e)
