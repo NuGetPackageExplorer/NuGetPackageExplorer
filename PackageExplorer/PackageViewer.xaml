@@ -835,6 +835,16 @@
                             Margin="1,0,0,0"
                             ToolTipService.ToolTip="Collapse All"
                             Content="{StaticResource CollapseUpGroupIcon}" />
+
+                        <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" Margin="4,1" />
+
+                        <self:GrayscaleButton
+                            Style="{StaticResource {x:Static ToolBar.ButtonStyleKey}}"
+                            Command="Refresh"
+                            Margin="1,0,0,0"
+                            ToolTipService.ToolTip="Reload Package (F5)">
+                            <self:GrayscaleContentPresenter Content="{StaticResource RefreshIcon}" />
+                        </self:GrayscaleButton>
                     </StackPanel>
                 </Border>
 

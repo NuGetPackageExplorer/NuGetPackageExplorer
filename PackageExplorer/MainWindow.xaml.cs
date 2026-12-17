@@ -99,6 +99,7 @@ namespace PackageExplorer
         public IPackageEditorService EditorService { get; set; }
 
         private string? _tempFile;
+        private bool _isReloading;
 
         private bool HasUnsavedChanges
         {
@@ -115,6 +116,15 @@ namespace PackageExplorer
             {
                 var viewModel = (PackageViewModel)DataContext;
                 return (viewModel != null && viewModel.IsInEditFileMode);
+            }
+        }
+
+        private bool IsInEditMetadataMode
+        {
+            get
+            {
+                var viewModel = (PackageViewModel)DataContext;
+                return (viewModel != null && viewModel.IsInEditMetadataMode);
             }
         }
 
@@ -142,11 +152,14 @@ namespace PackageExplorer
                 return;
             }
 
+            packagePath = Path.GetFullPath(packagePath);
+
             var oldContent = PackageSourceItem.Content;
             PackageSourceItem.SetCurrentValue(ContentProperty, "Loading " + packagePath + "...");
 
-            var succeeded = await Dispatcher.InvokeAsync(
+            var loadTask = await Dispatcher.InvokeAsync(
                 () => OpenLocalPackageCore(packagePath), DispatcherPriority.Loaded);
+            var succeeded = await loadTask;
 
             if (!succeeded)
             {
@@ -155,11 +168,11 @@ namespace PackageExplorer
             }
         }
 
-        private bool OpenLocalPackageCore(string packagePath)
+        private async Task<bool> OpenLocalPackageCore(string packagePath)
         {
             IPackage? package = null;
-
             string? tempFile = null;
+            var loaded = false;
             try
             {
                 tempFile = Path.GetTempFileName();
@@ -184,37 +197,36 @@ namespace PackageExplorer
 
                 if (package != null)
                 {
-                    LoadPackage(package, packagePath, packagePath, PackageType.LocalPackage);
-                    _tempFile = tempFile;
-                    return true;
+                    loaded = await LoadPackage(package, packagePath, packagePath, PackageType.LocalPackage, tempFile);
+                    return loaded;
                 }
             }
             catch (Exception ex)
             {
-                package?.Dispose();
-                package = null;
                 UIServices.Show(ex.Message, MessageLevel.Error);
                 return false;
             }
             finally
             {
-                if (package == null && tempFile != null && File.Exists(tempFile))
+                if (!loaded)
                 {
-                    try
+                    package?.Dispose();
+                    if (tempFile != null && File.Exists(tempFile))
                     {
-                        File.Delete(tempFile);
+                        try
+                        {
+                            File.Delete(tempFile);
+                        }
+                        catch { /* ignore */ }
                     }
-                    catch { /* ignore */ }
                 }
             }
 
             return false;
         }
 
-        private async void LoadPackage(IPackage package, string packagePath, string packageSource, PackageType packageType)
+        private async Task<bool> LoadPackage(IPackage package, string packagePath, string packageSource, PackageType packageType, string? tempFile = null)
         {
-            DisposeViewModel();
-
             if (package != null)
             {
                 if (!HasLoadedContent<PackageViewer>())
@@ -233,19 +245,10 @@ namespace PackageExplorer
                     EditorService = packageViewer.PackageMetadataEditor;
                 }
 
+                PackageViewModel? packageViewModel;
                 try
                 {
-                    var packageViewModel = await PackageViewModelFactory.CreateViewModel(package, packagePath, packageSource);
-                    if (packageViewModel != null)
-                    {
-                        packageViewModel.PropertyChanged += OnPackageViewModelPropertyChanged;
-                        if (!string.IsNullOrEmpty(packageSource))
-                        {
-                            _mruManager.NotifyFileAdded(package, packageSource, packageType);
-                        }
-                    }
-
-                    DataContext = packageViewModel;
+                    packageViewModel = await PackageViewModelFactory.CreateViewModel(package, packagePath, packageSource);
                 }
                 catch (Exception e)
                 {
@@ -254,8 +257,32 @@ namespace PackageExplorer
                         DiagnosticsClient.TrackException(e);
                     }
                     UIServices.Show($"Error loading package\n{e.Message}", MessageLevel.Error);
+                    return false;
                 }
+
+                if (packageViewModel == null)
+                {
+                    return false;
+                }
+
+                packageViewModel.PropertyChanged += OnPackageViewModelPropertyChanged;
+                if (!string.IsNullOrEmpty(packageSource))
+                {
+                    _mruManager.NotifyFileAdded(package, packageSource, packageType);
+                }
+
+                var oldViewModel = DataContext as PackageViewModel;
+                var oldTempFile = _tempFile;
+
+                _tempFile = tempFile;
+                DataContext = packageViewModel;
+
+                DisposeViewModel(oldViewModel, oldTempFile);
+                CommandManager.InvalidateRequerySuggested();
+                return true;
             }
+
+            return false;
         }
 
         private void OnPackageViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -275,33 +302,46 @@ namespace PackageExplorer
                 {
                     Content = RootLayout;
                 }
+                CommandManager.InvalidateRequerySuggested();
+            }
+            else if (e.PropertyName == nameof(PackageViewModel.IsInEditMetadataMode) ||
+                     e.PropertyName == nameof(PackageViewModel.PackageSource))
+            {
+                CommandManager.InvalidateRequerySuggested();
             }
         }
 
         private void DisposeViewModel()
         {
+            var currentViewModel = DataContext as PackageViewModel;
+            var tempFile = _tempFile;
+            _tempFile = null;
+            DisposeViewModel(currentViewModel, tempFile);
+        }
+
+        private void DisposeViewModel(PackageViewModel? viewModel, string? tempFile)
+        {
             // dispose the old view model before opening a new one.
-            if (DataContext is PackageViewModel currentViewModel)
+            if (viewModel != null)
             {
-                currentViewModel.PropertyChanged -= OnPackageViewModelPropertyChanged;
-                currentViewModel.Dispose();
+                viewModel.PropertyChanged -= OnPackageViewModelPropertyChanged;
+                viewModel.Dispose();
             }
-            if (_tempFile != null)
+            if (tempFile != null)
             {
-                if (File.Exists(_tempFile))
+                if (File.Exists(tempFile))
                 {
                     try
                     {
-                        File.Delete(_tempFile);
+                        File.Delete(tempFile);
                     }
                     catch { /* ignore */ }
                 }
-                _tempFile = null;
             }
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "<Pending>")]
-        private void NewMenuItem_Click(object sender, ExecutedRoutedEventArgs e)
+        private async void NewMenuItem_Click(object sender, ExecutedRoutedEventArgs e)
         {
             DiagnosticsClient.TrackEvent("MainWindow_NewMenuItemClick");
 
@@ -312,7 +352,7 @@ namespace PackageExplorer
             }
 
             DiagnosticsClient.TrackPageView("Edit Blank Package");
-            LoadPackage(new EmptyPackage(), string.Empty, string.Empty, PackageType.LocalPackage);
+            await LoadPackage(new EmptyPackage(), string.Empty, string.Empty, PackageType.LocalPackage);
         }
 
         private void OpenMenuItem_Click(object sender, ExecutedRoutedEventArgs e)
@@ -377,18 +417,21 @@ namespace PackageExplorer
 
             var cachePackage = MachineCache.Default.FindPackage(selectedPackageInfo.Id, selectedPackageInfo.SemanticVersion);
 
-            DispatcherOperation processPackageAction(ISignaturePackage package)
+            async Task processPackageAction(ISignaturePackage package)
             {
-                LoadPackage(package,
-                            package.Source,
-                            repository!.PackageSource.Source,
-                            PackageType.RemotePackage);
+                var loaded = await LoadPackage(package,
+                                               package.Source,
+                                               repository!.PackageSource.Source,
+                                               PackageType.RemotePackage);
 
-                // adding package to the cache, but with low priority
-                return Dispatcher.BeginInvoke(
-                    (Action<IPackage>)MachineCache.Default.AddPackage,
-                    DispatcherPriority.ApplicationIdle,
-                    package);
+                if (loaded)
+                {
+                    // adding package to the cache, but with low priority
+                    await Dispatcher.BeginInvoke(
+                        (Action<IPackage>)MachineCache.Default.AddPackage,
+                        DispatcherPriority.ApplicationIdle,
+                        package);
+                }
             }
 
             if (cachePackage == null)
@@ -445,7 +488,7 @@ namespace PackageExplorer
         /// <summary>
         /// Asks user to save the current file before doing something (e.g. exit, open a new file)
         /// </summary>
-        /// <returns>true if user cancels the impending action</returns>
+        /// <returns>true if user cancels the impending action or the requested save does not complete</returns>
         private bool AskToSaveCurrentFile()
         {
             var viewModel = (PackageViewModel)DataContext;
@@ -470,6 +513,11 @@ namespace PackageExplorer
                     var saveCommand = viewModel.SaveCommand;
                     const string parameter = "ForceSave";
                     saveCommand.Execute(parameter);
+
+                    if (HasUnsavedChanges || (IsInEditFileMode && viewModel.FileEditorViewModel?.HasEdit == true))
+                    {
+                        return true;
+                    }
                 }
             }
 
@@ -545,6 +593,97 @@ namespace PackageExplorer
             e.Handled = true;
         }
 
+        private static string? TryNormalizeLocalPackageSource(string? packageSource)
+        {
+            if (string.IsNullOrEmpty(packageSource) || !FileUtility.IsSupportedFile(packageSource))
+            {
+                return null;
+            }
+
+            try
+            {
+                if (Uri.TryCreate(packageSource, UriKind.Absolute, out var uri))
+                {
+                    if (!uri.IsFile)
+                    {
+                        return null;
+                    }
+
+                    var normalized = Path.IsPathRooted(packageSource)
+                        ? Path.GetFullPath(packageSource)
+                        : uri.LocalPath;
+                    return Path.IsPathRooted(normalized) ? normalized : null;
+                }
+
+                var fullPath = Path.GetFullPath(packageSource);
+                return Path.IsPathRooted(fullPath) ? fullPath : null;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return null;
+            }
+        }
+
+        private void CanExecuteReloadCommand(object sender, CanExecuteRoutedEventArgs e)
+        {
+            e.CanExecute = !_isReloading
+                && !IsInEditFileMode
+                && !IsInEditMetadataMode
+                && DataContext is PackageViewModel viewModel
+                && TryNormalizeLocalPackageSource(viewModel.PackageSource) != null;
+            e.Handled = true;
+        }
+
+        private async void ReloadMenuItem_Click(object sender, ExecutedRoutedEventArgs e)
+        {
+            if (_isReloading || DataContext is not PackageViewModel viewModel)
+            {
+                return;
+            }
+
+            var packagePath = TryNormalizeLocalPackageSource(viewModel.PackageSource);
+            if (packagePath == null)
+            {
+                return;
+            }
+
+            if (!File.Exists(packagePath))
+            {
+                UIServices.Show("File not found at " + packagePath, MessageLevel.Error);
+                return;
+            }
+
+            var canceled = AskToSaveCurrentFile();
+            if (canceled)
+            {
+                return;
+            }
+
+            packagePath = TryNormalizeLocalPackageSource(viewModel.PackageSource);
+            if (packagePath == null)
+            {
+                return;
+            }
+
+            DiagnosticsClient.TrackEvent("MainWindow_ReloadMenuItemClick");
+
+            _isReloading = true;
+            CommandManager.InvalidateRequerySuggested();
+            try
+            {
+                await OpenLocalPackage(packagePath);
+            }
+            catch (IOException ex)
+            {
+                UIServices.Show(ex.Message, MessageLevel.Error);
+            }
+            finally
+            {
+                _isReloading = false;
+                CommandManager.InvalidateRequerySuggested();
+            }
+        }
+
         private async void RecentFileMenuItem_Click(object sender, RoutedEventArgs e)
         {
             var canceled = AskToSaveCurrentFile();
@@ -597,7 +736,7 @@ namespace PackageExplorer
                 if (downloadedPackage != null)
                 {
                     DiagnosticsClient.TrackPageView("View Feed Package");
-                    LoadPackage(downloadedPackage, downloadedPackage.Source, packageUrl, PackageType.RemotePackage);
+                    await LoadPackage(downloadedPackage, downloadedPackage.Source, packageUrl, PackageType.RemotePackage);
                 }
             }
             else

@@ -30,6 +30,14 @@ namespace PackageExplorer
                     effect.DesaturationFactor = IsEnabled ? 1 : 0;
                 }
             }
+
+            if (Content is ContentPresenter cp)
+            {
+                if (cp.Effect is GrayscaleEffect.GrayscaleEffect effect)
+                {
+                    effect.DesaturationFactor = IsEnabled ? 1 : 0;
+                }
+            }
         }
     }
 }
