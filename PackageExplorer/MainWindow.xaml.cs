@@ -462,7 +462,7 @@ namespace PackageExplorer
         /// <summary>
         /// Asks user to save the current file before doing something (e.g. exit, open a new file)
         /// </summary>
-        /// <returns>true if user cancels the impending action</returns>
+        /// <returns>true if user cancels the impending action or the requested save does not complete</returns>
         private bool AskToSaveCurrentFile()
         {
             var viewModel = (PackageViewModel)DataContext;
@@ -487,6 +487,11 @@ namespace PackageExplorer
                     var saveCommand = viewModel.SaveCommand;
                     const string parameter = "ForceSave";
                     saveCommand.Execute(parameter);
+
+                    if (HasUnsavedChanges || (IsInEditFileMode && viewModel.FileEditorViewModel?.HasEdit == true))
+                    {
+                        return true;
+                    }
                 }
             }
 
