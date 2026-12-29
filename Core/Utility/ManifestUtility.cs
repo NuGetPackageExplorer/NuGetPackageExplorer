@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -29,6 +30,18 @@ namespace NuGetPe
             var labels = version.ReleaseLabels.ToList();
 
             return labels.Count >= 3 && labels[0] == TokenStart && labels[labels.Count - 1] == TokenEnd;
+        }
+
+        /// <summary>
+        /// Returns the version as it was authored, preserving forms such as <c>0.1</c> instead of
+        /// expanding them to the normalized <c>0.1.0</c> that ToFullString()
+        /// produces. Build metadata is preserved as well. Versions constructed programmatically
+        /// have no original string, so those fall back to the full normalized string.
+        /// </summary>
+        public static string ToVerbatimString(this NuGetVersion version)
+        {
+            ArgumentNullException.ThrowIfNull(version);
+            return string.IsNullOrEmpty(version.OriginalVersion) ? version.ToFullString() : version.OriginalVersion;
         }
 
         public static Stream ReadManifest(Stream stream)
@@ -138,16 +151,24 @@ namespace NuGetPe
 
         public static void SaveToStream(Stream sourceStream, Stream destinationStream)
         {
+            SaveToStream(sourceStream, destinationStream, null);
+        }
+
+        public static void SaveToStream(Stream sourceStream, Stream destinationStream, NuGetVersion? version)
+        {
             // This method needs to replace tokens in version fields with a sentinel value
             // since the NuGetVersion object model doesn't support it.
             var xdoc = SecureXmlLoader.Load(sourceStream);
             var ns = xdoc.Root?.GetDefaultNamespace() ?? XNamespace.None;
 
-            // Get the version node
-            var version = xdoc.Root?.Descendants(ns + "version").FirstOrDefault();
-            if (version is not null)
+            // Get the version node. When a version is supplied, write it as authored instead of
+            // the normalized form already present in the stream (for example 0.1 rather than 0.1.0).
+            var versionElement = xdoc.Root?.Descendants(ns + "version").FirstOrDefault();
+            if (versionElement is not null)
             {
-                version.Value = ReplaceMetadataWithToken(version.Value)!;
+                versionElement.Value = version is not null
+                    ? ReplaceMetadataWithToken(version.ToVerbatimString())!
+                    : ReplaceMetadataWithToken(versionElement.Value)!;
             }
 
             // Get dependency nodes
@@ -176,6 +197,73 @@ namespace NuGetPe
             }
 
             xdoc.Save(destinationStream);
+        }
+
+        /// <summary>
+        /// Copies a manifest stream to another stream, replacing the version element with
+        /// <paramref name="version"/>.
+        /// </summary>
+        public static void ReplaceVersion(Stream sourceStream, Stream destinationStream, string? version)
+        {
+            ArgumentNullException.ThrowIfNull(sourceStream);
+            ArgumentNullException.ThrowIfNull(destinationStream);
+
+            var xdoc = SecureXmlLoader.Load(sourceStream);
+            var ns = xdoc.Root?.GetDefaultNamespace() ?? XNamespace.None;
+
+            var versionElement = xdoc.Root?.Descendants(ns + "version").FirstOrDefault();
+            if (versionElement is not null)
+            {
+                versionElement.Value = version ?? string.Empty;
+            }
+
+            xdoc.Save(destinationStream);
+        }
+
+        /// <summary>
+        /// Copies a package archive to another stream, rewriting the manifest version to the
+        /// form <paramref name="version"/> was authored in. NuGet.Packaging always writes the
+        /// normalized full form (for example 0.1.0 for an authored 0.1), so packages saved
+        /// through it need this pass to keep the authored form. When the authored and
+        /// normalized forms are the same, the archive is copied unchanged.
+        /// </summary>
+        public static void RewritePackageVersion(Stream sourceStream, Stream destinationStream, NuGetVersion version)
+        {
+            ArgumentNullException.ThrowIfNull(sourceStream);
+            ArgumentNullException.ThrowIfNull(destinationStream);
+            ArgumentNullException.ThrowIfNull(version);
+
+            var verbatim = version.ToVerbatimString();
+            if (string.Equals(verbatim, version.ToFullString(), StringComparison.Ordinal))
+            {
+                sourceStream.CopyTo(destinationStream);
+                return;
+            }
+
+            var desiredVersion = ReplaceMetadataWithToken(verbatim);
+            using var sourceArchive = new ZipArchive(sourceStream, ZipArchiveMode.Read, leaveOpen: true);
+            using var destinationArchive = new ZipArchive(destinationStream, ZipArchiveMode.Create, leaveOpen: true);
+            foreach (var entry in sourceArchive.Entries)
+            {
+                var destinationEntry = destinationArchive.CreateEntry(entry.FullName, CompressionLevel.Optimal);
+                destinationEntry.LastWriteTime = entry.LastWriteTime;
+                using var entryStream = entry.Open();
+                using var destinationEntryStream = destinationEntry.Open();
+                if (IsManifestEntry(entry.FullName))
+                {
+                    ReplaceVersion(entryStream, destinationEntryStream, desiredVersion);
+                }
+                else
+                {
+                    entryStream.CopyTo(destinationEntryStream);
+                }
+            }
+        }
+
+        private static bool IsManifestEntry(string entryName)
+        {
+            return !entryName.Contains('/', StringComparison.Ordinal) && !entryName.Contains('\\', StringComparison.Ordinal)
+                && entryName.EndsWith(Constants.ManifestExtension, StringComparison.OrdinalIgnoreCase);
         }
     }
 }

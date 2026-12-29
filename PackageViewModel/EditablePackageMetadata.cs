@@ -685,13 +685,13 @@ namespace PackageExplorerViewModel
 
         public override string ToString()
         {
-            return Id + " " + ManifestUtility.ReplaceMetadataWithToken(Version.ToFullString());
+            return Id + " " + ManifestUtility.ReplaceMetadataWithToken(Version.ToVerbatimString());
         }
 
         /// <summary>
         /// file name for V2 local feeds {id}.{version}
         /// </summary>
-        public string FileName => Id + "." + ManifestUtility.ReplaceMetadataWithToken(Version.ToFullString());
+        public string FileName => Id + "." + ManifestUtility.ReplaceMetadataWithToken(Version.ToVerbatimString());
 
         IEnumerable<PackageDependencyGroup> IPackageMetadata.DependencyGroups => DependencyGroups;
 

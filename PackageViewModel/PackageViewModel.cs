@@ -1532,7 +1532,7 @@ namespace PackageExplorerViewModel
             {
                 manifest.Save(ms);
                 ms.Position = 0;
-                ManifestUtility.SaveToStream(ms, fileStream);
+                ManifestUtility.SaveToStream(ms, fileStream, PackageMetadata.Version);
             }
             catch (Exception e)
             {
