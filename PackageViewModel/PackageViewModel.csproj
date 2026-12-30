@@ -29,4 +29,8 @@
     <PackageReference Remove="System.Windows.Extensions" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Core.Security.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -66,6 +66,42 @@ public sealed class VerbatimVersionTests
     }
 
     [Fact]
+    public void EditableMetadataVersionSetterPreservesFormattingOnlyEdits()
+    {
+        var source = new ManifestMetadata
+        {
+            Id = "Test.Package",
+            Version = NuGetVersion.Parse("0.1"),
+            Description = "desc",
+            Authors = new[] { "me" }
+        };
+        var metadata = new EditablePackageMetadata(source, new ThrowingUIServices(), null!);
+        var changedProperties = new List<string?>();
+        metadata.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
+
+        metadata.Version = NuGetVersion.Parse("0.1.0");
+
+        Assert.Contains(nameof(EditablePackageMetadata.Version), changedProperties);
+        Assert.Equal("0.1.0", metadata.Version.ToVerbatimString());
+        Assert.Equal("Test.Package.0.1.0", metadata.FileName);
+        Assert.Equal("Test.Package 0.1.0", metadata.ToString());
+
+        using var rawManifestStream = new MemoryStream();
+        Manifest.Create(metadata).Save(rawManifestStream);
+        rawManifestStream.Position = 0;
+        using var exportedManifestStream = new MemoryStream();
+        ManifestUtility.SaveToStream(rawManifestStream, exportedManifestStream, metadata.Version);
+
+        var exportedManifest = Encoding.UTF8.GetString(exportedManifestStream.ToArray());
+        Assert.Contains("<version>0.1.0</version>", exportedManifest, StringComparison.Ordinal);
+        Assert.DoesNotContain("<version>0.1</version>", exportedManifest, StringComparison.Ordinal);
+
+        var countBeforeNoOp = changedProperties.Count;
+        metadata.Version = NuGetVersion.Parse("0.1.0");
+        Assert.Equal(countBeforeNoOp, changedProperties.Count);
+    }
+
+    [Fact]
     public void SaveToStreamWritesAuthoredVersionWhenSupplied()
     {
         using var sourceStream = new MemoryStream(Encoding.UTF8.GetBytes(CreateManifest("0.1.0")));
@@ -114,6 +150,53 @@ public sealed class VerbatimVersionTests
         ManifestUtility.RewritePackageVersion(sourceStream, destinationStream, NuGetVersion.Parse("1.0.0"));
 
         Assert.Equal(package, destinationStream.ToArray());
+    }
+
+    [Fact]
+    public void SavePackagePreservesAuthoredVersionAndPayload()
+    {
+        var metadata = new ManifestMetadata
+        {
+            Id = "Test.Package",
+            Version = NuGetVersion.Parse("0.1"),
+            Description = "desc",
+            Authors = new[] { "me" }
+        };
+        var payload = new byte[] { 1, 2, 3 };
+        var files = new IPackageFile[] { new InMemoryPackageFile("lib/_._", payload) };
+        var targetPath = Path.Combine(Path.GetTempPath(), $"npe-verbatim-{Guid.NewGuid():N}.nupkg");
+
+        try
+        {
+            PackageHelper.SavePackage(metadata, files, targetPath, useTempFile: true);
+
+            var savedPackage = File.ReadAllBytes(targetPath);
+            var savedManifest = ReadManifest(savedPackage);
+            Assert.Contains("<version>0.1</version>", savedManifest, StringComparison.Ordinal);
+            Assert.DoesNotContain("<version>0.1.0</version>", savedManifest, StringComparison.Ordinal);
+            Assert.Equal(payload, ReadEntry(savedPackage, "lib/_._"));
+        }
+        finally
+        {
+            if (File.Exists(targetPath))
+            {
+                File.Delete(targetPath);
+            }
+        }
+    }
+
+    private sealed class InMemoryPackageFile : PackageFileBase
+    {
+        private readonly byte[] _content;
+
+        public InMemoryPackageFile(string path, byte[] content) : base(path)
+        {
+            _content = content;
+        }
+
+        public override DateTimeOffset LastWriteTime { get; } = DateTimeOffset.UtcNow;
+
+        public override Stream GetStream() => new MemoryStream(_content, writable: false);
     }
 
     private static string CreateManifest(string version)

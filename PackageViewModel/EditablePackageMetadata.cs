@@ -341,7 +341,9 @@ namespace PackageExplorerViewModel
                 }
 
                 SetError("Version", null);
-                if (_version != value)
+                var verbatimChanged = _version is null
+                    || !string.Equals(_version.ToVerbatimString(), value.ToVerbatimString(), StringComparison.Ordinal);
+                if (_version != value || verbatimChanged)
                 {
                     _version = value;
                     RaisePropertyChange(nameof(Version));
