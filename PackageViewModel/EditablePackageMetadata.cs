@@ -341,7 +341,9 @@ namespace PackageExplorerViewModel
                 }
 
                 SetError("Version", null);
-                if (_version != value)
+                var verbatimChanged = _version is null
+                    || !string.Equals(_version.ToVerbatimString(), value.ToVerbatimString(), StringComparison.Ordinal);
+                if (_version != value || verbatimChanged)
                 {
                     _version = value;
                     RaisePropertyChange(nameof(Version));
@@ -685,13 +687,13 @@ namespace PackageExplorerViewModel
 
         public override string ToString()
         {
-            return Id + " " + ManifestUtility.ReplaceMetadataWithToken(Version.ToFullString());
+            return Id + " " + ManifestUtility.ReplaceMetadataWithToken(Version.ToVerbatimString());
         }
 
         /// <summary>
         /// file name for V2 local feeds {id}.{version}
         /// </summary>
-        public string FileName => Id + "." + ManifestUtility.ReplaceMetadataWithToken(Version.ToFullString());
+        public string FileName => Id + "." + ManifestUtility.ReplaceMetadataWithToken(Version.ToVerbatimString());
 
         IEnumerable<PackageDependencyGroup> IPackageMetadata.DependencyGroups => DependencyGroups;
 

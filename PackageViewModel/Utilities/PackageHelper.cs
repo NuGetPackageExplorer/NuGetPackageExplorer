@@ -31,6 +31,10 @@ namespace PackageExplorerViewModel
                     builder.Save(stream);
                 }
 
+                // PackageBuilder writes the normalized version (0.1.0 for an authored 0.1).
+                // Restore the authored form in the manifest inside the package when it differs.
+                RewritePackageVersion(fileNameToUse, packageMetadata);
+
                 if (useTempFile)
                 {
                     File.Copy(fileNameToUse, targetFilePath, true);
@@ -43,6 +47,41 @@ namespace PackageExplorerViewModel
                     if (useTempFile && File.Exists(fileNameToUse))
                     {
                         File.Delete(fileNameToUse);
+                    }
+                }
+                catch
+                {
+                    // don't care if this fails
+                }
+            }
+        }
+
+        private static void RewritePackageVersion(string packagePath, IPackageMetadata packageMetadata)
+        {
+            var version = packageMetadata.Version;
+            if (version == null || string.Equals(version.ToVerbatimString(), version.ToFullString(), StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var rewrittenPath = Path.GetTempFileName();
+            try
+            {
+                using (var packageStream = File.OpenRead(packagePath))
+                using (var rewrittenStream = File.Create(rewrittenPath))
+                {
+                    ManifestUtility.RewritePackageVersion(packageStream, rewrittenStream, version);
+                }
+
+                File.Copy(rewrittenPath, packagePath, true);
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(rewrittenPath))
+                    {
+                        File.Delete(rewrittenPath);
                     }
                 }
                 catch

@@ -146,7 +146,7 @@ namespace PackageExplorerViewModel
 
         public string Version
         {
-            get { return _package.Version.ToFullString(); }
+            get { return _package.Version.ToVerbatimString(); }
         }
 
         public bool HasError

@@ -38,7 +38,7 @@ namespace NuGetPe
         /// <summary>
         /// Gets the full string representation of the version.
         /// </summary>
-        public string Version => SemanticVersion.ToFullString();
+        public string Version => SemanticVersion.ToVerbatimString();
 
         /// <summary>
         /// Gets or sets the full package description.

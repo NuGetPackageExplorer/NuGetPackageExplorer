@@ -15,7 +15,7 @@ namespace NuGetPe
         public static string GetFullName(this IPackageMetadata package)
         {
             ArgumentNullException.ThrowIfNull(package);
-            return package.Id + " " + package.Version;
+            return package.Id + " " + package.Version.ToVerbatimString();
         }
     }
 }

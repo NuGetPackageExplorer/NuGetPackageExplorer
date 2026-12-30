@@ -83,7 +83,7 @@ namespace PackageExplorerViewModel
 
         public string Id => _packageViewModel.PackageMetadata.Id;
 
-        public string Version => _packageViewModel.PackageMetadata.Version.ToFullString();
+        public string Version => _packageViewModel.PackageMetadata.Version.ToVerbatimString();
 
         public string? CertificateFileName
         {
